@@ -18,7 +18,7 @@ import path from "path";
  * behaves like the old generated file.
  *
  * @param {object} env - Usually process.env.
- * @param {object} [options]
+ * @param {object} [options] - Optional settings.
  * @param {boolean} [options.scriptDefaults=false] - Apply the script defaults.
  * @returns {object} Sections server, oauth, core, operations.
  */
