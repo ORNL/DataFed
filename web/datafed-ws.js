@@ -2582,6 +2582,9 @@ function loadSettings() {
     if (!g_session_secret) {
         throw "Server session secret not set.";
     }
+    if (!g_client_id || !g_client_secret) {
+        throw "Globus app credentials not set: set oauth client_id and client_secret in the config file, or DATAFED_GLOBUS_APP_ID and DATAFED_GLOBUS_APP_SECRET.";
+    }
 
     // Published for repository servers at /datafed-core-key.pub. Not fatal:
     // the core server may still be generating it (it shares the key volume).

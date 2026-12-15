@@ -190,23 +190,30 @@ int main(int a_argc, char **a_argv) {
 
       if (gen_keys) {
         writeKeyPair(config.cred_dir, "datafed-core-key");
+        logServerKeyPair(config.cred_dir, "datafed-core-key", true,
+                         log_context);
         return 0;
       }
 
-      if (config.client_id.empty() || config.db_pass.empty()) {
+      if (config.client_id.empty() || config.client_secret.empty() ||
+          config.db_pass.empty()) {
         DL_ERROR(log_context,
-                 "client-id and db-pass are required: set them in the config "
-                 "file, on the command line, or with DATAFED_GLOBUS_APP_ID "
-                 "and DATAFED_DATABASE_PASSWORD");
+                 "client-id, client-secret and db-pass are required: set them "
+                 "in the config file, on the command line, or with "
+                 "DATAFED_GLOBUS_APP_ID, DATAFED_GLOBUS_APP_SECRET and "
+                 "DATAFED_DATABASE_PASSWORD");
         return 1;
       }
 
-      if (gen_keys_if_missing &&
-          writeKeyPairIfMissing(config.cred_dir, "datafed-core-key")) {
-        DL_INFO(log_context,
-                "No core server keys found, generated new keys in "
-                    << config.cred_dir);
+      {
+        bool generated = gen_keys_if_missing &&
+                         writeKeyPairIfMissing(config.cred_dir,
+                                               "datafed-core-key");
+        logServerKeyPair(config.cred_dir, "datafed-core-key", generated,
+                         log_context);
       }
+      warnIfKeyNotPrivate(config.cred_dir + "datafed-core-key.priv",
+                          log_context);
 
       if (linkml_schema_config.isConfigured()) {
         config.schemas["linkml"] = linkml_schema_config;

@@ -120,8 +120,8 @@ ENV DATAFED_CRED_DIR="/opt/datafed/keys/" \
     NODE_ENV="production"
 
 COPY --from=ws-assemble --chown=0:0 /image-root/ /
-COPY --from=ws-assemble --chown=65532:0 /image-root${DATAFED_INSTALL_PATH}/keys ${DATAFED_INSTALL_PATH}/keys
-COPY --from=ws-assemble --chown=65532:0 /image-root${DATAFED_INSTALL_PATH}/logs ${DATAFED_INSTALL_PATH}/logs
+COPY --from=ws-assemble --chown=1000:0 /image-root${DATAFED_INSTALL_PATH}/keys ${DATAFED_INSTALL_PATH}/keys
+COPY --from=ws-assemble --chown=1000:0 /image-root${DATAFED_INSTALL_PATH}/logs ${DATAFED_INSTALL_PATH}/logs
 
 # Fails the build if Node or the zeromq addon cannot load on this base.
 WORKDIR ${DATAFED_INSTALL_PATH}/web
@@ -132,7 +132,11 @@ EXPOSE 7513
 # For communication with the public
 EXPOSE 443
 
-USER 65532:0
+# UID 1000 is the former image's "datafed" user, so files written to mounts
+# keep the same owner when no --user is given. Group 0 owns the writable
+# directories, so any UID run with group 0 (docker run --user "$(id -u):0")
+# can use them.
+USER 1000:0
 # The working directory must stay the app directory: protobuf definitions are
 # loaded from ./proto3.
 ENTRYPOINT ["/usr/local/bin/node", "/opt/datafed/web/datafed-ws.js"]

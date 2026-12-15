@@ -44,6 +44,7 @@ int main(int a_argc, char **a_argv) {
     string log_file;
     bool gen_keys = false;
     bool gen_keys_if_missing = false;
+    int core_key_wait_seconds = 60;
 
     po::options_description opts("Options");
 
@@ -65,7 +66,10 @@ int main(int a_argc, char **a_argv) {
         "gen-keys-if-missing", po::bool_switch(&gen_keys_if_missing),
         "Generate server keys if none exist, then run")(
         "log-file", po::value<string>(&log_file),
-        "Also write the log to this file");
+        "Also write the log to this file")(
+        "core-key-wait", po::value<int>(&core_key_wait_seconds),
+        "Seconds to wait at startup for the core server's public key to "
+        "appear in cred-dir (default 60)");
 
     // Options not given on the command line or in the config file are taken
     // from these environment variables, the same ones the container scripts
@@ -151,12 +155,17 @@ int main(int a_argc, char **a_argv) {
 
       if (gen_keys) {
         writeKeyPair(config.cred_dir, "datafed-repo-key");
+        logServerKeyPair(config.cred_dir, "datafed-repo-key", true,
+                         log_context);
         return 0;
       }
 
       // The core server's public key must be provided (mounted); it is not
-      // downloaded, since an unverified download could be substituted.
-      if (!std::filesystem::exists(config.cred_dir + "datafed-core-key.pub")) {
+      // downloaded, since an unverified download could be substituted. When
+      // the core shares the key volume it may still be writing the key on
+      // its first start, so wait for it before giving up.
+      if (!waitForFile(config.cred_dir + "datafed-core-key.pub",
+                       core_key_wait_seconds, log_context)) {
         DL_ERROR(log_context, "Core server public key not found: "
                                   << config.cred_dir
                                   << "datafed-core-key.pub. Mount the core "
@@ -164,12 +173,21 @@ int main(int a_argc, char **a_argv) {
         return 1;
       }
 
-      if (gen_keys_if_missing &&
-          writeKeyPairIfMissing(config.cred_dir, "datafed-repo-key")) {
-        DL_INFO(log_context,
-                "No repo server keys found, generated new keys in "
-                    << config.cred_dir);
+      DL_INFO(log_context,
+              "Using core server public key "
+                  << config.cred_dir << "datafed-core-key.pub (public key: "
+                  << readPublicKey(config.cred_dir + "datafed-core-key.pub")
+                  << ")");
+
+      {
+        bool generated = gen_keys_if_missing &&
+                         writeKeyPairIfMissing(config.cred_dir,
+                                               "datafed-repo-key");
+        logServerKeyPair(config.cred_dir, "datafed-repo-key", generated,
+                         log_context);
       }
+      warnIfKeyNotPrivate(config.cred_dir + "datafed-repo-key.priv",
+                          log_context);
 
       while (!config.globus_collection_path.empty()) {
         if (config.globus_collection_path.back() == '/') {

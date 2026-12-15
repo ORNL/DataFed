@@ -310,9 +310,9 @@ end-to-end-repo-setup:
         - random_string=$(bash -c "cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w "10" | head -n 1")
         - cat $CI_DATAFED_REPO_PUB_KEY > /shared/datafed-repo-key.pub
         - cat $CI_DATAFED_REPO_PRIV_KEY > /shared/datafed-repo-key.priv
-        # The repo image has no shell or download tools; fetch the core public
-        # key on the runner and mount it read-only.
-        - curl --fail --silent --show-error --insecure --output /shared/datafed-core-key.pub "https://${CI_DATAFED_DOMAIN}/datafed-core-key.pub"
+        # The repo server needs the core public key mounted. Use the same CI
+        # variable the core job installs, rather than downloading it.
+        - cat $CI_DATAFED_CORE_PUB_KEY > /shared/datafed-core-key.pub
         - echo "#!/bin/bash" > "${RUN_FILE}"
         - echo "docker run -d \\" >> "${RUN_FILE}"
         - echo "--name \"repo-${BRANCH_LOWER}-${CI_COMMIT_SHORT_SHA}-${random_string}\" \\" >> "${RUN_FILE}"

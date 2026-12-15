@@ -85,7 +85,9 @@ ENV DATAFED_CRED_DIR="/opt/datafed/keys/" \
     DATAFED_GCS_COLLECTION_BASE_PATH="/mnt/datafed" \
     DATAFED_REPO_THREADS="2"
 
-COPY --from=repo-build --chown=65532:0 /image-root/ /
+COPY --from=repo-build --chown=0:0 /image-root/ /
+COPY --from=repo-build --chown=1000:0 /image-root/opt/datafed/keys /opt/datafed/keys
+COPY --from=repo-build --chown=1000:0 /image-root/opt/datafed/logs /opt/datafed/logs
 
 # Fails the build if the binary cannot load on this base.
 RUN ["/opt/datafed/repo/datafed-repo", "--version"]
@@ -93,6 +95,10 @@ RUN ["/opt/datafed/repo/datafed-repo", "--version"]
 # This port is needed to communicate with the DataFed core server
 EXPOSE 9000
 
-USER 65532:0
+# UID 1000 is the former image's "datafed" user, so files written to mounts
+# keep the same owner when no --user is given. Group 0 owns the writable
+# directories, so any UID run with group 0 (docker run --user "$(id -u):0")
+# can use them.
+USER 1000:0
 WORKDIR /opt/datafed
 ENTRYPOINT ["/opt/datafed/repo/datafed-repo", "--gen-keys-if-missing"]
