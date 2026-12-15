@@ -11,8 +11,10 @@ User authentication is provided by Globus Auth API, and session information is s
 
 */
 
-if (process.argv.length != 3) {
-    throw "Invalid arguments, usage: datafed-ws config-file";
+// The config file is optional: settings it leaves out come from the DATAFED_*
+// environment variables (see services/startup.js).
+if (process.argv.length > 3) {
+    throw "Invalid arguments, usage: datafed-ws [config-file]";
 }
 
 import version from "./version.js";
@@ -36,6 +38,7 @@ import { fileURLToPath } from "url";
 import { dirname } from "path";
 
 import OAuthTokenHandler, { AccessTokenType } from "./services/auth/TokenHandler.js";
+import { configFromEnv, coreKeyPath, mergeConfig, teeOutputToFile } from "./services/startup.js";
 import { generateConsentURL } from "./services/auth/ConsentHandler.js";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -58,6 +61,7 @@ var g_host,
     g_envelope_type,
     g_core_sock = zmq.socket("dealer"),
     g_core_serv_addr,
+    g_core_key_file,
     g_globus_auth,
     g_extern_url,
     g_oauth_credentials,
@@ -310,6 +314,22 @@ express.static.mime.define({ "application/javascript": ["js"] });
 
 // Enforce HSTS
 app.use(helmet());
+
+// Served from the key directory (the core server may regenerate it) rather than
+// copied into the static directory, which is read-only in the image.
+app.get("/datafed-core-key.pub", (req, res) => {
+    res.type("text/plain");
+    res.sendFile(g_core_key_file, (err) => {
+        if (err && !res.headersSent) {
+            logger.error(
+                "datafed-core-key.pub",
+                getCurrentLineNumber(),
+                "Cannot serve core server public key " + g_core_key_file + ": " + err.message,
+            );
+            res.sendStatus(404);
+        }
+    });
+});
 
 app.use(express.static(__dirname + "/static"));
 // body size limit = 100*max metadata size, which is 100 Kb
@@ -2492,14 +2512,29 @@ function loadSettings() {
     g_core_serv_addr = "tcp://datafed.ornl.gov:7513";
     g_test = false;
 
-    logger.info(
-        loadSettings.name,
-        getCurrentLineNumber(),
-        "Reading configuration from file: " + process.argv[2],
-    );
+    const config_file = process.argv[2];
 
     try {
-        var config = ini.parse(fs.readFileSync(process.argv[2], "utf-8"));
+        var file_config = {};
+        if (config_file) {
+            file_config = ini.parse(fs.readFileSync(config_file, "utf-8"));
+        }
+        var config = mergeConfig(
+            file_config,
+            configFromEnv(process.env, { scriptDefaults: !config_file }),
+        );
+
+        const log_file = teeOutputToFile(config.server && config.server["log-path"]);
+        if (log_file) {
+            logger.info(loadSettings.name, getCurrentLineNumber(), "Logging to " + log_file);
+        }
+        logger.info(
+            loadSettings.name,
+            getCurrentLineNumber(),
+            config_file
+                ? "Read configuration from file: " + config_file
+                : "No configuration file given, using DATAFED_* environment variables",
+        );
 
         if (config.server) {
             g_host = config.server.host || g_host;
@@ -2538,7 +2573,7 @@ function loadSettings() {
         logger.error(
             loadSettings.name,
             getCurrentLineNumber(),
-            "Could not open/parse configuration file: " + process.argv[2],
+            "Could not open/parse configuration file: " + config_file,
         );
         logger.error(loadSettings.name, getCurrentLineNumber(), e.message);
         throw e;
@@ -2546,6 +2581,17 @@ function loadSettings() {
 
     if (!g_session_secret) {
         throw "Server session secret not set.";
+    }
+
+    // Published for repository servers at /datafed-core-key.pub. Not fatal:
+    // the core server may still be generating it (it shares the key volume).
+    g_core_key_file = coreKeyPath(process.env);
+    if (!fs.existsSync(g_core_key_file)) {
+        logger.warning(
+            loadSettings.name,
+            getCurrentLineNumber(),
+            "Core server public key not found yet: " + g_core_key_file,
+        );
     }
 }
 

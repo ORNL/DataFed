@@ -6,6 +6,7 @@
 // Local public includes
 #define DEF_DYNALOG
 #include "common/DynaLog.hpp"
+#include "common/ServerStartup.hpp"
 #include "common/TraceException.hpp"
 #include "common/Util.hpp"
 
@@ -13,6 +14,7 @@
 #include <boost/program_options.hpp>
 
 // Standard includes
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <unistd.h>
@@ -39,7 +41,9 @@ int main(int a_argc, char **a_argv) {
 
     Repo::Config &config = Repo::Config::getInstance();
     string cfg_file;
+    string log_file;
     bool gen_keys = false;
+    bool gen_keys_if_missing = false;
 
     po::options_description opts("Options");
 
@@ -57,7 +61,19 @@ int main(int a_argc, char **a_argv) {
         "Number of worker threads")("cfg", po::value<string>(&cfg_file),
                                     "Use config file for options")(
         "gen-keys", po::bool_switch(&gen_keys),
-        "Generate new server keys then exit");
+        "Generate new server keys then exit")(
+        "gen-keys-if-missing", po::bool_switch(&gen_keys_if_missing),
+        "Generate server keys if none exist, then run")(
+        "log-file", po::value<string>(&log_file),
+        "Also write the log to this file");
+
+    // Options not given on the command line or in the config file are taken
+    // from these environment variables, the same ones the container scripts
+    // used to write into the config file.
+    const vector<EnvOption> env_options = {
+        {"DATAFED_CRED_DIR", "cred-dir"},
+        {"DATAFED_REPO_THREADS", "threads"},
+        {"DATAFED_GCS_COLLECTION_BASE_PATH", "globus-collection-path"}};
 
     try {
       po::variables_map opt_map;
@@ -99,6 +115,31 @@ int main(int a_argc, char **a_argv) {
         optfile.close();
       }
 
+      // Lowest precedence: environment variables, plus the values the
+      // scripts composed from several of them.
+      vector<string> env_args = optionsFromEnvironment(env_options, opt_map);
+      if (!opt_map.count("server")) {
+        string domain = getEnv("DATAFED_DOMAIN");
+        if (!domain.empty()) {
+          string core_port = getEnv("DATAFED_SERVER_PORT");
+          env_args.push_back("--server=tcp://" + domain + ":" +
+                             (core_port.empty() ? "7512" : core_port));
+        }
+      }
+      if (!opt_map.count("log-file")) {
+        string log_dir = getEnv("DATAFED_DEFAULT_LOG_PATH");
+        if (!log_dir.empty()) {
+          env_args.push_back("--log-file=" + log_dir + "/datafed-repo.log");
+        }
+      }
+      if (!env_args.empty()) {
+        po::store(po::command_line_parser(env_args).options(opts).run(),
+                  opt_map);
+        po::notify(opt_map);
+      }
+
+      addLogFile(log_file, log_context);
+
       if (config.cred_dir.size() && config.cred_dir.back() != '/') {
         config.cred_dir += "/";
       }
@@ -109,24 +150,25 @@ int main(int a_argc, char **a_argv) {
       }
 
       if (gen_keys) {
-        string pub_key, priv_key;
-        generateKeys(pub_key, priv_key);
-
-        string fname = config.cred_dir + "datafed-repo-key.pub";
-        ofstream outf(fname.c_str());
-        if (!outf.is_open() || !outf.good())
-          EXCEPT_PARAM(1, "Could not open file: " << fname);
-        outf << pub_key;
-        outf.close();
-
-        fname = config.cred_dir + "datafed-repo-key.priv";
-        outf.open(fname.c_str());
-        if (!outf.is_open() || !outf.good())
-          EXCEPT_PARAM(1, "Could not open file: " << fname);
-        outf << priv_key;
-        outf.close();
-
+        writeKeyPair(config.cred_dir, "datafed-repo-key");
         return 0;
+      }
+
+      // The core server's public key must be provided (mounted); it is not
+      // downloaded, since an unverified download could be substituted.
+      if (!std::filesystem::exists(config.cred_dir + "datafed-core-key.pub")) {
+        DL_ERROR(log_context, "Core server public key not found: "
+                                  << config.cred_dir
+                                  << "datafed-core-key.pub. Mount the core "
+                                     "server's public key there.");
+        return 1;
+      }
+
+      if (gen_keys_if_missing &&
+          writeKeyPairIfMissing(config.cred_dir, "datafed-repo-key")) {
+        DL_INFO(log_context,
+                "No repo server keys found, generated new keys in "
+                    << config.cred_dir);
       }
 
       while (!config.globus_collection_path.empty()) {
@@ -137,7 +179,7 @@ int main(int a_argc, char **a_argv) {
         }
       }
 
-    } catch (po::unknown_option &e) {
+    } catch (po::error &e) {
       DL_ERROR(log_context, "Options error: " << e.what());
       return 1;
     }
@@ -149,10 +191,13 @@ int main(int a_argc, char **a_argv) {
     DL_INFO(log_context, "DataFed repo server exiting");
   } catch (TraceException &e) {
     DL_ERROR(log_context, "Exception: " << e.toString());
+    return 1;
   } catch (exception &e) {
     DL_ERROR(log_context, "Exception: " << e.what());
+    return 1;
   } catch (...) {
     DL_ERROR(log_context, "Unexpected/unknown exception");
+    return 1;
   }
 
   return 0;

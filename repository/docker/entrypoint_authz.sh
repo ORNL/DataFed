@@ -75,7 +75,9 @@ fi
 
 if [ ! -f "${DATAFED_INSTALL_PATH}/keys/datafed-core-key.pub" ]; then
   echo "datafed-core-key.pub not found, downloading from the core server"
-  wget --no-check-certificate "https://${DATAFED_DOMAIN}/datafed-core-key.pub" -P "${DATAFED_INSTALL_PATH}/keys/"
+  "${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/curl" --fail --silent --show-error --insecure --create-dirs \
+    --output "${DATAFED_INSTALL_PATH}/keys/datafed-core-key.pub" \
+    "https://${DATAFED_DOMAIN}/datafed-core-key.pub"
 fi
 
 "${PROJECT_ROOT}/scripts/generate_datafed.sh"

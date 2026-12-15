@@ -3,7 +3,7 @@
 # docker build -f web/docker/Dockerfile .
 ARG                        BUILD_BASE="debian:bookworm-slim"
 ARG                      DEPENDENCIES="dependencies"
-ARG                           RUNTIME="debian:trixie-slim"
+ARG                           WS_BASE="gcr.io/distroless/cc-debian13:nonroot"
 ARG                       DATAFED_DIR="/datafed"
 ARG              DATAFED_INSTALL_PATH="/opt/datafed"
 ARG DATAFED_DEPENDENCIES_INSTALL_PATH="/opt/datafed/dependencies"
@@ -60,7 +60,7 @@ RUN ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/cmake --build build
 RUN ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/cmake --build build --target install
 # Resolve the application manifest and security overrides rather than retaining
 # a dependency image's older node_modules tree. Keep dev modules for ws-build's
-# unit-test entrypoint; the final stage prunes them.
+# unit-test entrypoint; the ws-assemble stage prunes them.
 RUN . "${DATAFED_DEPENDENCIES_ROOT}/scripts/dependency_versions.sh" && \
     export NVM_DIR="${DATAFED_DEPENDENCIES_INSTALL_PATH}/nvm" && \
     . "$NVM_DIR/nvm.sh" && nvm use "$DATAFED_NODE_VERSION" && \
@@ -68,71 +68,71 @@ RUN . "${DATAFED_DEPENDENCIES_ROOT}/scripts/dependency_versions.sh" && \
 
 ENTRYPOINT ["/opt/datafed/dependencies/bin/cmake", "--build", "build", "--target", "test"]
 
-FROM ${RUNTIME} AS ws
+# ---------------------------------------------------------------------------
+# Assemble the production file tree. A separate stage so ws-build keeps the
+# dev modules its unit-test entrypoint needs.
+# ---------------------------------------------------------------------------
+FROM ws-build AS ws-assemble
 
-SHELL ["/bin/bash", "-c"]
-ARG DATAFED_DIR
-ARG DATAFED_INSTALL_PATH
 ARG BUILD_DIR
-ARG DATAFED_DEPENDENCIES_INSTALL_PATH
+ARG DATAFED_INSTALL_PATH
 ARG DATAFED_DEPENDENCIES_ROOT
+ARG DATAFED_DEPENDENCIES_INSTALL_PATH
 
-# The above should also be available at runtime
-ENV DATAFED_INSTALL_PATH="$DATAFED_INSTALL_PATH"
-ENV DATAFED_DEPENDENCIES_INSTALL_PATH="$DATAFED_DEPENDENCIES_INSTALL_PATH"
-ENV DATAFED_DEPENDENCIES_ROOT="$DATAFED_DEPENDENCIES_ROOT"
-ENV          DATAFED_DIR="$DATAFED_DIR"
-ENV            BUILD_DIR="$BUILD_DIR"
-ENV          DATAFED_DEFAULT_LOG_PATH="$DATAFED_INSTALL_PATH/logs"
-
-WORKDIR ${DATAFED_DIR}
-
-# The web service needs Node, certificates, and its startup shell utilities.
-# Use a dedicated runtime without the shared image's curl/wget dependency tree.
-RUN apt-get update --error-on=any && \
-    apt-get upgrade -y && \
-    apt-get install -y --no-install-recommends ca-certificates libstdc++6 passwd && \
-    apt-get purge -y --auto-remove mount && \
-    rm -rf /var/lib/apt/lists/* && \
-    if ! id -u datafed >/dev/null 2>&1; then \
-      useradd --create-home --user-group --shell /bin/bash datafed; \
-    fi && \
-    mkdir -p "${BUILD_DIR}" "${DATAFED_INSTALL_PATH}/web" \
-             "${DATAFED_INSTALL_PATH}/logs" /var/log/datafed && \
-    chown -R datafed:root "${DATAFED_DIR}" "${DATAFED_INSTALL_PATH}" /var/log/datafed && \
-    chmod g+rw "${DATAFED_INSTALL_PATH}/logs"
-
-USER datafed
-
-COPY --chown=datafed:root ./scripts/generate_datafed.sh             ${BUILD_DIR}/scripts/generate_datafed.sh
-COPY --chown=datafed:root ./scripts/export_dependency_version.sh    ${BUILD_DIR}/scripts/export_dependency_version.sh
-COPY --chown=datafed:root ./scripts/generate_ws_config.sh           ${BUILD_DIR}/scripts/generate_ws_config.sh
-COPY --chown=datafed:root ./scripts/install_ws.sh                   ${BUILD_DIR}/scripts/install_ws.sh
-COPY --chown=datafed:root ./cmake/Version.cmake                     ${BUILD_DIR}/cmake/Version.cmake
-
-COPY --from=ws-build --chown=datafed:root ${DATAFED_DEPENDENCIES_INSTALL_PATH}/nvm ${DATAFED_DEPENDENCIES_INSTALL_PATH}/nvm
-COPY --from=ws-build --chown=datafed:root ${BUILD_DIR}/web ${BUILD_DIR}/web
-COPY --from=ws-build --chown=datafed:root ${DATAFED_DEPENDENCIES_ROOT}/scripts ${DATAFED_DEPENDENCIES_ROOT}/scripts
-COPY --from=ws-build --chown=datafed:root ${DATAFED_INSTALL_PATH}/web ${DATAFED_INSTALL_PATH}/web
-
-WORKDIR ${BUILD_DIR}/web
-
-USER root
-
-# The runtime needs Node and production application modules, not npm's bundled
-# dependency tree or the web unit-test dependencies. Keep the source entrypoint's
-# module resolution pointed at the same production modules as the installed app.
+# Keep only Node itself and the production application modules: not npm's
+# bundled dependency tree, the web unit tests, or the zeromq prebuilds for
+# other platforms (macOS, Windows, arm64, musl). node_modules is copied with
+# links resolved, since zeromq links to the local zeromq-compat package.
 RUN . "${DATAFED_DEPENDENCIES_ROOT}/scripts/dependency_versions.sh" && \
     export NVM_DIR="${DATAFED_DEPENDENCIES_INSTALL_PATH}/nvm" && \
     . "$NVM_DIR/nvm.sh" && nvm use "$DATAFED_NODE_VERSION" && \
     npm --prefix "${BUILD_DIR}/web" prune --omit=dev --ignore-scripts && \
-    ln -s "${BUILD_DIR}/web/node_modules" "${DATAFED_INSTALL_PATH}/web/node_modules" && \
-    rm -rf ${DATAFED_DEPENDENCIES_INSTALL_PATH}/nvm/versions/node/*/lib/node_modules \
-           ${DATAFED_DEPENDENCIES_INSTALL_PATH}/nvm/versions/node/*/bin/npm \
-           ${DATAFED_DEPENDENCIES_INSTALL_PATH}/nvm/versions/node/*/bin/npx \
-           ${DATAFED_DEPENDENCIES_INSTALL_PATH}/nvm/.cache \
-           ${DATAFED_DEPENDENCIES_INSTALL_PATH}/nvm/.git \
-           ${DATAFED_DEPENDENCIES_INSTALL_PATH}/nvm/test
+    root=/image-root && app="$root${DATAFED_INSTALL_PATH}/web" && \
+    mkdir -p "$app" "$root/usr/local/bin" \
+             "$root${DATAFED_INSTALL_PATH}/keys" "$root${DATAFED_INSTALL_PATH}/logs" && \
+    cp "$(nvm which "$DATAFED_NODE_VERSION")" "$root/usr/local/bin/node" && \
+    cd "${BUILD_DIR}/web" && \
+    cp -a datafed-ws.js version.js package.json proto3 services static views "$app/" && \
+    cp -RL node_modules "$app/" && \
+    rm -rf "$app/node_modules/.bin" && \
+    zmq_build="$app/node_modules/zeromq-native/build" && \
+    if [ -d "$zmq_build" ]; then \
+      find "$zmq_build" -mindepth 1 -maxdepth 1 -type d ! -name linux -exec rm -rf {} + && \
+      find "$zmq_build/linux" -mindepth 1 -maxdepth 1 -type d ! -name x64 -exec rm -rf {} + && \
+      find "$zmq_build/linux/x64" -depth -type d -name "musl-*" -exec rm -rf {} +; \
+    fi && \
+    chmod 0775 "$root${DATAFED_INSTALL_PATH}/keys" "$root${DATAFED_INSTALL_PATH}/logs"
 
-ENTRYPOINT ["/datafed/source/web/docker/entrypoint.sh"]
-CMD ["/datafed/source/web/datafed-ws.js", "/datafed/source/config/datafed-ws.cfg"]
+# ===========================================================================
+# Production image: Node and the web application, on a distroless base (glibc,
+# libstdc++, CA certificates; no shell or package manager). datafed-ws reads
+# its settings from an optional config file argument and/or the DATAFED_*
+# environment variables, writes its own log file, and publishes the core
+# server's public key from /opt/datafed/keys/datafed-core-key.pub, which must
+# be mounted (or written there by the core server).
+# ===========================================================================
+FROM ${WS_BASE} AS ws
+
+ARG DATAFED_INSTALL_PATH
+
+ENV DATAFED_CRED_DIR="/opt/datafed/keys/" \
+    DATAFED_DEFAULT_LOG_PATH="/opt/datafed/logs" \
+    NODE_ENV="production"
+
+COPY --from=ws-assemble --chown=0:0 /image-root/ /
+COPY --from=ws-assemble --chown=65532:0 /image-root${DATAFED_INSTALL_PATH}/keys ${DATAFED_INSTALL_PATH}/keys
+COPY --from=ws-assemble --chown=65532:0 /image-root${DATAFED_INSTALL_PATH}/logs ${DATAFED_INSTALL_PATH}/logs
+
+# Fails the build if Node or the zeromq addon cannot load on this base.
+WORKDIR ${DATAFED_INSTALL_PATH}/web
+RUN ["/usr/local/bin/node", "--input-type=module", "-e", "await import('zeromq'); console.log('node', process.version, 'zeromq ok')"]
+
+# This port is needed to communicate with the DataFed core server
+EXPOSE 7513
+# For communication with the public
+EXPOSE 443
+
+USER 65532:0
+# The working directory must stay the app directory: protobuf definitions are
+# loaded from ./proto3.
+ENTRYPOINT ["/usr/local/bin/node", "/opt/datafed/web/datafed-ws.js"]
