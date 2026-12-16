@@ -17,14 +17,8 @@ services:
             DATAFED_WEB_USER: "datafed"
             DATAFED_DEFAULT_LOG_PATH: "${DATAFED_CONTAINER_LOG_PATH}"
             DATAFED_CORE_ADDRESS_PORT_INTERNAL: "datafed-core:7513"
+            UID: "${DATAFED_UID}"
         image: datafed-web:latest
-        # The image runs the web server directly; run it as your user so it can
-        # read the TLS key and write logs in the mounted folders.
-        user: "${DATAFED_UID}:0"
-        # An init process forwards SIGTERM to the service so it stops promptly.
-        init: true
-        security_opt:
-            - no-new-privileges:true
         ports:
             - "8080:443" # This must be the same port that is mapped to the host for redirects to work
         volumes:
@@ -53,8 +47,6 @@ services:
             SSL_CERT_FILE: "/opt/datafed/keys/datafed-arango.crt"
             DATAFED_LINKML_SCHEMA_API_URL: "http://schemaservice:8080/v1"
         user: "${DATAFED_UID}:0"
-        # An init process forwards SIGTERM to the service so it stops promptly.
-        init: true
         security_opt:
             - no-new-privileges:true
         ports:
@@ -81,8 +73,6 @@ services:
             ENABLE_FOXX_TESTS: "${DATAFED_ENABLE_FOXX_TESTS}"
             SSL_CERT_FILE: "/usr/local/share/ca-certificates/datafed-arango.crt"
         user: "${DATAFED_UID}:0"
-        # An init process forwards SIGTERM to the service so it stops promptly.
-        init: true
         security_opt:
             - no-new-privileges:true
         healthcheck:
@@ -129,15 +119,9 @@ services:
             DATAFED_CORE_ADDRESS_PORT_INTERNAL: "${DATAFED_DOMAIN}:7513"
             DATAFED_GCS_COLLECTION_ROOT_PATH: "${DATAFED_GCS_COLLECTION_ROOT_PATH}"
             DATAFED_GCS_COLLECTION_BASE_PATH: "${DATAFED_GCS_COLLECTION_BASE_PATH}"
+            UID: "${DATAFED_UID}"
             HOST_HOSTNAME: "localhost"
         image: datafed-repo:latest
-        # The image runs the repo server directly; run it as your user so it
-        # can use the repository directories the GCS container creates.
-        user: "${DATAFED_UID}:0"
-        # An init process forwards SIGTERM to the service so it stops promptly.
-        init: true
-        security_opt:
-            - no-new-privileges:true
         volumes:
             - ./keys:/opt/datafed/keys
             - ./logs:${DATAFED_CONTAINER_LOG_PATH}

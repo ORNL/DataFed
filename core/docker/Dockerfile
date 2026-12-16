@@ -12,7 +12,6 @@ ARG                         BUILD_DIR="$DATAFED_DIR/source"
 ARG         DATAFED_DEPENDENCIES_ROOT="$BUILD_DIR/external/DataFedDependencies"
 ARG                         GCS_IMAGE="code.ornl.gov:4567/dlsw/datafed/gcs-ubuntu-focal"
 ARG                           LIB_DIR="/usr/local/lib"
-ARG                         CORE_BASE="gcr.io/distroless/cc-debian13:nonroot"
 
 FROM ${DEPENDENCIES} AS core-build
 
@@ -47,6 +46,7 @@ COPY ./scripts/generate_datafed.sh     ${BUILD_DIR}/scripts/
 COPY ./scripts/generate_core_config.sh ${BUILD_DIR}/scripts/
 COPY ./scripts/install_core.sh         ${BUILD_DIR}/scripts/
 COPY ./cmake                           ${BUILD_DIR}/cmake
+COPY ./core/docker/entrypoint.sh       ${BUILD_DIR}/core/docker/
 COPY ./core/server                     ${BUILD_DIR}/core/server
 
 # ---------------------------------------------------------------------------
@@ -69,48 +69,63 @@ RUN ${DATAFED_DEPENDENCIES_ROOT}/scripts/generate_dependencies_config.sh && \
 RUN ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/cmake --build build -j 8
 RUN ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/cmake --build build --target install
 
-# Stage the production file tree: the server binary and the directories it
-# writes to (keys, logs), owned by root's group so any UID run with group 0
-# (compose runs core as "${DATAFED_UID}:0") can write them.
-RUN mkdir -p /image-root/opt/datafed/core /image-root/opt/datafed/keys \
-             /image-root/opt/datafed/logs && \
-    cp ${DATAFED_INSTALL_PATH}/core/datafed-core /image-root/opt/datafed/core/ && \
-    chmod 0775 /image-root/opt/datafed/keys /image-root/opt/datafed/logs
-
 # ===========================================================================
-# Production image: only the server binary, on a distroless base (glibc,
-# libstdc++, CA certificates; no shell or package manager). The binary reads
-# its settings from a --cfg file and/or the DATAFED_* environment variables,
-# writes its own log file, and generates its keys on first start.
+# Production image — only the server binary is copied in.
 # ===========================================================================
-FROM ${CORE_BASE} AS core
+FROM ${RUNTIME} AS core
 
-# Defaults the former entrypoint scripts used. Override any of them, or pass a
-# config file with --cfg, at run time.
-ENV DATAFED_CRED_DIR="/opt/datafed/keys/" \
-    DATAFED_DEFAULT_LOG_PATH="/opt/datafed/logs" \
-    DATAFED_DATABASE_IP_ADDRESS_PORT="http://127.0.0.1:8529" \
-    DATAFED_DATABASE_NAME="sdms" \
-    DATAFED_DATABASE_USER="root" \
-    DATAFED_CORE_CLIENT_THREADS="2" \
-    DATAFED_CORE_TASK_THREADS="2"
+SHELL ["/bin/bash", "-c"]
 
-COPY --from=core-build --chown=0:0 /image-root/ /
-COPY --from=core-build --chown=1000:0 /image-root/opt/datafed/keys /opt/datafed/keys
-COPY --from=core-build --chown=1000:0 /image-root/opt/datafed/logs /opt/datafed/logs
+ARG DATAFED_DIR
+ARG DATAFED_INSTALL_PATH
+ARG DATAFED_DEPENDENCIES_ROOT
+ARG DATAFED_DEPENDENCIES_INSTALL_PATH
+ARG BUILD_DIR
+ARG LIB_DIR
 
-# Fails the build if the binary cannot load on this base.
-RUN ["/opt/datafed/core/datafed-core", "--version"]
+# The above should also be available at runtime
+ENV DATAFED_INSTALL_PATH="$DATAFED_INSTALL_PATH"
+ENV DATAFED_DEPENDENCIES_INSTALL_PATH="${DATAFED_DEPENDENCIES_INSTALL_PATH}"
+ENV DATAFED_DEPENDENCIES_ROOT="${DATAFED_DEPENDENCIES_ROOT}"
+ENV          DATAFED_DIR="$DATAFED_DIR"
+ENV            BUILD_DIR="$BUILD_DIR"
+ENV              LIB_DIR="$LIB_DIR"
+ENV          DATAFED_DEFAULT_LOG_PATH="$DATAFED_INSTALL_PATH/logs"
+# Database name — defaults to production. Override at runtime with:
+#   docker run -e DATAFED_DATABASE_NAME=sdms_test ...
+# generate_core_config.sh reads this when the entrypoint runs.
+ENV          DATAFED_DATABASE_NAME="sdms"
+# Production container is allowed to target "sdms".
+ENV          ALLOW_PRODUCTION_DB="true"
 
-# For communicating with repo server
-EXPOSE 7512
-# For listening to web server
-EXPOSE 7513
+RUN ldconfig
 
-# UID 1000 is the former image's "datafed" user, so files written to mounts
-# keep the same owner when no --user is given. Group 0 owns the writable
-# directories, so any UID run with group 0 (docker run --user "$(id -u):0")
-# can use them.
-USER 1000:0
-WORKDIR /opt/datafed
-ENTRYPOINT ["/opt/datafed/core/datafed-core", "--gen-keys-if-missing"]
+USER datafed
+
+COPY --chown=datafed:root ./scripts/generate_datafed.sh     ${BUILD_DIR}/scripts/generate_datafed.sh
+COPY --chown=datafed:root ./scripts/generate_core_config.sh ${BUILD_DIR}/scripts/generate_core_config.sh
+COPY --chown=datafed:root ./scripts/install_core.sh         ${BUILD_DIR}/scripts/install_core.sh
+COPY --chown=datafed:root ./cmake/Version.cmake             ${BUILD_DIR}/cmake/Version.cmake
+COPY --from=core-build --chown=datafed:root ${BUILD_DIR}/core/docker/entrypoint.sh    ${BUILD_DIR}/core/docker/entrypoint.sh
+COPY --from=core-build --chown=datafed:root ${DATAFED_DEPENDENCIES_ROOT}/scripts      ${DATAFED_DEPENDENCIES_ROOT}/scripts
+COPY --from=core-build --chown=datafed:root ${DATAFED_INSTALL_PATH}/core/datafed-core ${DATAFED_INSTALL_PATH}/core/datafed-core
+
+USER root
+
+
+RUN chown -R datafed:root ${DATAFED_DIR} /opt /home/datafed \
+                 ${DATAFED_DEPENDENCIES_ROOT} && \
+    chmod 774 ${DATAFED_DIR} ${BUILD_DIR} ${BUILD_DIR}/core/docker/entrypoint.sh \
+                 ${DATAFED_INSTALL_PATH}/core/datafed-core \
+                 ${BUILD_DIR}/scripts/generate_datafed.sh \
+                 ${BUILD_DIR}/scripts/generate_core_config.sh \
+                 ${BUILD_DIR}/scripts/install_core.sh \
+                 ${DATAFED_INSTALL_PATH}/core && \
+    find ${DATAFED_DEPENDENCIES_ROOT} -type d -exec chmod 0774 {} + && \
+    chmod 664 ${BUILD_DIR}/cmake/Version.cmake && \
+    chmod +t ${DATAFED_DIR} ${DATAFED_INSTALL_PATH}
+
+USER datafed
+# NOTE docker does not recognize curly braces around variables in entrypoint
+# and CMD
+ENTRYPOINT [ "/datafed/source/core/docker/entrypoint.sh", "/opt/datafed/core/datafed-core","--cfg", "/opt/datafed/core/datafed-core.cfg"]

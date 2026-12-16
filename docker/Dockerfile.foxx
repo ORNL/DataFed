@@ -11,7 +11,7 @@ ARG                         BUILD_DIR="$DATAFED_DIR/source"
 ARG         DATAFED_DEPENDENCIES_ROOT="$BUILD_DIR/external/DataFedDependencies"
 ARG                           LIB_DIR="/usr/local/lib"
 # CI passes the dependency version explicitly; local builds use this default.
-ARG          DATAFED_ARANGODB_VERSION="3.12.14"
+ARG          DATAFED_ARANGODB_VERSION="3.12.12.1"
 ARG            ARANGODB_CLIENT_IMAGE="arangodb/enterprise:${DATAFED_ARANGODB_VERSION}"
 
 # The legacy public Debian repository stops at 3.12.4.3. Use the vendor's
@@ -123,14 +123,7 @@ ENV DATAFED_ALLOW_TESTING_PROD_DATABASE="false"
 RUN apt-get update --error-on=any && \
     apt-get upgrade -y && \
     apt-get install -y --no-install-recommends make && \
-    apt-get clean && \
     rm -rf /var/lib/apt/lists/*
-
-# DataFed's curl build (static libcurl over the system OpenSSL) instead of
-# Debian's curl and its Kerberos/LDAP/SASL/SSH/libpsl library tree.
-COPY --from=foxx-build ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/curl /usr/local/bin/curl
-RUN if ldd /usr/local/bin/curl | grep "not found"; then exit 1; fi && \
-    curl --version
 
 COPY --from=foxx-build /usr/bin/arangosh /usr/bin/arangosh
 COPY --from=foxx-build /usr/share/arangodb3/ /usr/share/arangodb3/

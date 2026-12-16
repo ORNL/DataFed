@@ -5,7 +5,6 @@
 
 // Local public includes
 #include "common/DynaLog.hpp"
-#include "common/ServerStartup.hpp"
 #include "common/TraceException.hpp"
 #include "common/Util.hpp"
 #include "Version.hpp"
@@ -47,9 +46,7 @@ int main(int a_argc, char **a_argv) {
 
     Core::Config &config = Core::Config::getInstance();
     string cfg_file;
-    string log_file;
     bool gen_keys = false;
-    bool gen_keys_if_missing = false;
 
     // Note: we may want to dynamically choose type at compile time
     // based on underlying type of LogLevel enum
@@ -96,26 +93,7 @@ int main(int a_argc, char **a_argv) {
                                          "Use config file for options")(
         "gen-keys", po::bool_switch(&gen_keys),
         "Generate new server keys then exit")(
-        "gen-keys-if-missing", po::bool_switch(&gen_keys_if_missing),
-        "Generate server keys if none exist, then run")(
-        "log-file", po::value<string>(&log_file),
-        "Also write the log to this file")(
         "log-level", po::value<unsigned int>(&cfg_log_level), "Set log level");
-
-    // Options not given on the command line or in the config file are taken
-    // from these environment variables, the same ones the container scripts
-    // used to write into the config file.
-    const vector<EnvOption> env_options = {
-        {"DATAFED_CRED_DIR", "cred-dir"},
-        {"DATAFED_CORE_CLIENT_THREADS", "client-threads"},
-        {"DATAFED_CORE_TASK_THREADS", "task-threads"},
-        {"DATAFED_DATABASE_USER", "db-user"},
-        {"DATAFED_DATABASE_PASSWORD", "db-pass"},
-        {"DATAFED_GLOBUS_APP_ID", "client-id"},
-        {"DATAFED_GLOBUS_APP_SECRET", "client-secret"},
-        {"DATAFED_CORE_LOG_LEVEL", "log-level"},
-        {"DATAFED_LINKML_SCHEMA_API_URL", "linkml-schema-api-url"},
-        {"DATAFED_LINKML_SCHEMA_API_TOKEN", "linkml-schema-api-token"}};
 
     try {
       po::variables_map opt_map;
@@ -158,62 +136,30 @@ int main(int a_argc, char **a_argv) {
         optfile.close();
       }
 
-      // Lowest precedence: environment variables, plus the values the
-      // scripts composed from several of them.
-      vector<string> env_args = optionsFromEnvironment(env_options, opt_map);
-      if (!opt_map.count("db-url")) {
-        string db_address = getEnv("DATAFED_DATABASE_IP_ADDRESS_PORT");
-        if (!db_address.empty()) {
-          string db_name = getEnv("DATAFED_DATABASE_NAME");
-          env_args.push_back("--db-url=" + db_address + "/_db/" +
-                             (db_name.empty() ? "sdms" : db_name) + "/api/" +
-                             to_string(foxx_api::version::MAJOR) + "/");
-        }
-      }
-      if (!opt_map.count("log-file")) {
-        string log_dir = getEnv("DATAFED_DEFAULT_LOG_PATH");
-        if (!log_dir.empty()) {
-          env_args.push_back("--log-file=" + log_dir + "/datafed-core.log");
-        }
-      }
-      if (!env_args.empty()) {
-        po::store(po::command_line_parser(env_args).options(opts).run(),
-                  opt_map);
-        po::notify(opt_map);
-      }
-
-      addLogFile(log_file, log_context);
-
       if (config.cred_dir.size() && config.cred_dir.back() != '/') {
         config.cred_dir += "/";
       }
 
       if (gen_keys) {
-        writeKeyPair(config.cred_dir, "datafed-core-key");
-        logServerKeyPair(config.cred_dir, "datafed-core-key", true,
-                         log_context);
+        string pub_key, priv_key;
+        generateKeys(pub_key, priv_key);
+
+        string fname = config.cred_dir + "datafed-core-key.pub";
+        ofstream outf(fname.c_str());
+        if (!outf.is_open() || !outf.good())
+          EXCEPT_PARAM(1, "Could not open file: " << fname);
+        outf << pub_key;
+        outf.close();
+
+        fname = config.cred_dir + "datafed-core-key.priv";
+        outf.open(fname.c_str());
+        if (!outf.is_open() || !outf.good())
+          EXCEPT_PARAM(1, "Could not open file: " << fname);
+        outf << priv_key;
+        outf.close();
+
         return 0;
       }
-
-      if (config.client_id.empty() || config.client_secret.empty() ||
-          config.db_pass.empty()) {
-        DL_ERROR(log_context,
-                 "client-id, client-secret and db-pass are required: set them "
-                 "in the config file, on the command line, or with "
-                 "DATAFED_GLOBUS_APP_ID, DATAFED_GLOBUS_APP_SECRET and "
-                 "DATAFED_DATABASE_PASSWORD");
-        return 1;
-      }
-
-      {
-        bool generated = gen_keys_if_missing &&
-                         writeKeyPairIfMissing(config.cred_dir,
-                                               "datafed-core-key");
-        logServerKeyPair(config.cred_dir, "datafed-core-key", generated,
-                         log_context);
-      }
-      warnIfKeyNotPrivate(config.cred_dir + "datafed-core-key.priv",
-                          log_context);
 
       if (linkml_schema_config.isConfigured()) {
         config.schemas["linkml"] = linkml_schema_config;
@@ -262,7 +208,7 @@ int main(int a_argc, char **a_argv) {
           global_logger.setLevel(cast_log_level);
         }
       }
-    } catch (po::error &e) {
+    } catch (po::unknown_option &e) {
       DL_ERROR(log_context, "Options error: " << e.what());
       return 1;
     }
@@ -275,10 +221,8 @@ int main(int a_argc, char **a_argv) {
 
   } catch (TraceException &e) {
     DL_ERROR(log_context, "Exception: " << e.toString());
-    return 1;
   } catch (exception &e) {
     DL_ERROR(log_context, "Exception: " << e.what());
-    return 1;
   }
 
   return 0;
