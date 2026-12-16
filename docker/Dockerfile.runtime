@@ -4,7 +4,7 @@ ARG DATAFED_DEPENDENCIES_INSTALL_PATH="/opt/datafed/dependencies"
 ARG            GCS_IMAGE="code.ornl.gov:4567/dlsw/datafed/gcs-ubuntu-focal"
 ARG            BUILD_DIR="$DATAFED_DIR/source"
 ARG              LIB_DIR="/usr/local/lib"
-ARG           BASE_IMAGE="debian:trixie-slim"
+ARG           BASE_IMAGE="debian:bookworm-slim"
 
 FROM ${BASE_IMAGE} AS base
 
@@ -17,21 +17,23 @@ ARG BUILD_DIR
 ENV BUILD_DIR="${BUILD_DIR}"
 ENV DATAFED_DIR="${DATAFED_DIR}"
 
+RUN echo $DATAFED_DIR
+
 # Create datafed user, prefer more secure login options than password
 # Recommended to mount ssh public key on run
-#
-# Used by the foxx image (core and repo are distroless). Only CA certificates
-# are installed; foxx copies DataFed's own curl build rather than Debian's,
-# which carries a Kerberos/LDAP/SASL/SSH library tree. useradd (from passwd,
-# which is Essential) is used because debian:trixie-slim has no adduser.
+RUN adduser --disabled-password --gecos "" datafed
+
+COPY ./external/DataFedDependencies/scripts/dependency_versions.sh  ${BUILD_DIR}/external/DataFedDependencies/scripts/
+RUN mkdir -p ${DATAFED_DIR}
+RUN mkdir -p /opt/datafed
+RUN mkdir -p /var/log/datafed
+RUN mkdir -p /opt/datafed/logs
+RUN chown -R datafed:root /opt/datafed
+RUN chown -R datafed:root /var/log/datafed
+RUN chown -R datafed:root ${DATAFED_DIR}
+WORKDIR ${DATAFED_DIR}
+
 RUN apt-get update --error-on=any && \
     apt-get upgrade -y && \
-    apt-get install -y --no-install-recommends ca-certificates && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/* && \
-    useradd --create-home --shell /bin/bash --user-group datafed && \
-    mkdir -p "${DATAFED_DIR}" /opt/datafed/logs /var/log/datafed && \
-    chown -R datafed:root /opt/datafed /var/log/datafed "${DATAFED_DIR}"
-
-COPY --chown=datafed:root ./external/DataFedDependencies/scripts/dependency_versions.sh ${BUILD_DIR}/external/DataFedDependencies/scripts/
-WORKDIR ${DATAFED_DIR}
+    apt-get install -y --no-install-recommends ca-certificates curl grep wget && \
+    rm -rf /var/lib/apt/lists/*

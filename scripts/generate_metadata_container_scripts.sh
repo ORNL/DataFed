@@ -163,7 +163,7 @@ docker run -d \\
 	-e DATAFED_CORE_ADDRESS_PORT_INTERNAL="\$DATAFED_CORE_ADDRESS_PORT_INTERNAL" \\
 	-e DATAFED_CORE_CLIENT_THREADS="24" \\
 	-e DATAFED_CORE_TASK_THREADS="24" \\
-	--user "\$USER_ID:0" \\
+	-e UID="\$USER_ID" \\
 	--network datafed-network \\
 	-p 7513:7513 \\
 	-p 7512:7512 \\
@@ -209,7 +209,7 @@ docker run -d \\
 	-e DATAFED_DEFAULT_LOG_PATH="/datafed/logs" \\
 	-e DATAFED_CORE_ADDRESS_PORT_INTERNAL="\$DATAFED_CORE_ADDRESS_PORT_INTERNAL" \\
 	-e DATAFED_GOOGLE_ANALYTICS_TAG="\$DATAFED_GOOGLE_ANALYTICS_TAG" \\
-	--user "\$USER_ID:0" \\
+	-e UID="\$USER_ID" \\
 	--network datafed-network \\
 	-v "\$DATAFED_INSTALL_PATH/logs:/datafed/logs" \\
 	-v "\$DATAFED_INSTALL_PATH/keys/datafed-core-key.pub:/opt/datafed/keys/datafed-core-key.pub" \\

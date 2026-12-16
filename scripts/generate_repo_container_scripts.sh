@@ -120,16 +120,6 @@ source "\${CONFIG_FILE_PATH}"
 
 USER_ID=\$(id -u)
 
-# The repo server needs the core server's public key. Fetch it once if it is
-# not already here; the TLS certificate is verified, so an intercepted
-# connection cannot substitute a different key.
-CORE_KEY="\$DATAFED_INSTALL_PATH/keys/datafed-core-key.pub"
-if [ ! -f "\$CORE_KEY" ]; then
-	echo "Fetching the core server public key from https://\$DATAFED_DOMAIN"
-	curl --fail --silent --show-error --create-dirs --output "\$CORE_KEY" \\
-		"https://\$DATAFED_DOMAIN/datafed-core-key.pub" || exit 1
-fi
-
 docker run -d \\
 	--restart=always \\
 	--name "datafed-repo-$local_DOCKER_TAG" \\
@@ -149,13 +139,12 @@ docker run -d \\
 	-e DATAFED_REPO_ID_AND_DIR="\$DATAFED_REPO_ID_AND_DIR" \\
 	-e DATAFED_REPO_IDS="\${DATAFED_REPO_IDS:-}" \\
 	-e DATAFED_REPO_IDS_AND_DIRS="\${DATAFED_REPO_IDS_AND_DIRS:-}" \\
-	--user "\$USER_ID:0" \\
+	-e UID="\$USER_ID" \\
 	-p 9000:9000 \\
 	-v "\$DATAFED_INSTALL_PATH/logs:/datafed/logs" \\
   $local_REPO_VOLUME_MOUNTS_EXPANDED \\
 	-v "\$DATAFED_INSTALL_PATH/keys/datafed-repo-key.pub:/opt/datafed/keys/datafed-repo-key.pub" \\
 	-v "\$DATAFED_INSTALL_PATH/keys/datafed-repo-key.priv:/opt/datafed/keys/datafed-repo-key.priv" \\
-	-v "\$CORE_KEY:/opt/datafed/keys/datafed-core-key.pub:ro" \\
 	-t "datafed/repo:$local_DOCKER_TAG"
 EOF
 

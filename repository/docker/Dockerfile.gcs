@@ -72,26 +72,6 @@ RUN ${DATAFED_DEPENDENCIES_ROOT}/scripts/generate_dependencies_config.sh &&  \
 RUN ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/cmake --build build -j 8
 RUN ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/cmake --build build --target install
 
-# The GCS container only runs create_guest_collection.py, which needs
-# globus_sdk. The shared dependencies venv also carries docs, test and client
-# tooling, so reduce it to globus_sdk's dependency closure (offline, from the
-# installed metadata), then drop pip, the bundled wheels and CPython's test
-# suite: none run in production, and all of them show up in CVE scans.
-COPY ./scripts/prune_python_env.py ${BUILD_DIR}/scripts/prune_python_env.py
-RUN . "${DATAFED_DEPENDENCIES_ROOT}/scripts/dependency_versions.sh" && \
-    export LD_LIBRARY_PATH="${DATAFED_DEPENDENCIES_INSTALL_PATH}/lib:${DATAFED_DEPENDENCIES_INSTALL_PATH}/lib64:${LD_LIBRARY_PATH:-}" && \
-    venv="${DATAFED_DEPENDENCIES_INSTALL_PATH}/python/datafed" && \
-    pylib="${DATAFED_DEPENDENCIES_INSTALL_PATH}/python/lib/python${DATAFED_PYTHON_VERSION}" && \
-    "$venv/bin/python" "${BUILD_DIR}/scripts/prune_python_env.py" globus-sdk > /tmp/python-prune.txt && \
-    xargs -r "$venv/bin/python" -m pip uninstall -y -q < /tmp/python-prune.txt && \
-    "$venv/bin/python" -m pip uninstall -y -q pip && \
-    "$venv/bin/python" -c "import globus_sdk; print('globus_sdk', globus_sdk.__version__)" && \
-    rm -rf "$pylib/test" "$pylib/ensurepip/_bundled" "$pylib/idlelib" \
-           "$pylib/tkinter" "$pylib/turtledemo" \
-           "$pylib/site-packages/pip" "$pylib/site-packages/"pip-*.dist-info \
-           "$pylib/site-packages/"setuptools* && \
-    find "${DATAFED_DEPENDENCIES_INSTALL_PATH}/python" -name __pycache__ -type d -prune -exec rm -rf {} +
-
 FROM ${GCS_IMAGE}
 
 ARG DATAFED_DIR
@@ -145,10 +125,9 @@ EXPOSE 50000-51000
 
 WORKDIR ${BUILD_DIR}
 
-# ubuntu:24.04 ships an "ubuntu" user with UID 1000, which would block the
-# entrypoint's "usermod -u $UID datafed" for the common host UID 1000.
-RUN if id ubuntu >/dev/null 2>&1; then userdel --remove ubuntu; fi && \
-    useradd --create-home --shell /bin/bash --user-group datafed
+RUN adduser --disabled-password --gecos "" datafed
+
+RUN echo "#!/bin/bash\n\$@" > /usr/bin/sudo && chmod +x /usr/bin/sudo
 
 COPY --chown=datafed:root ./scripts/generate_authz_config.sh          ${BUILD_DIR}/scripts/generate_authz_config.sh
 COPY --chown=datafed:root ./CMakeLists.txt                            ${BUILD_DIR}
@@ -168,43 +147,10 @@ COPY --chown=datafed:root ./scripts/globus/__init__.py                ${BUILD_DI
 # Authz is compiled in the dependencies stage. Keep compilers and SQLite/kernel
 # development headers out of the transfer service, while updating GCS and its
 # runtime dependencies through the configured signed package repositories.
-#
-# The upstream GCS base image is built with Ansible on a full distribution
-# image (ubuntu-24.04 in CI). Remove what was only needed to build it, and
-# Recommends-only packages GCS does not use, to cut the packages (and CVEs) in
-# the shipped image:
-#  - the Ansible venv and installer payloads (/venv, /ansible, *.64)
-#  - the distribution's Python (GCS uses /opt/globus, DataFed its own
-#    interpreter)
-#  - sudo (everything runs as root or through runuser), curl and wget (the
-#    scripts use DataFed's curl), lsb-release
-#  - systemd-timesyncd, locale/data and terminal packages
-# No DataFed or GCS runtime script calls any of these. The list names the
-# Ubuntu 24.04 and Debian 12/13 packages; only those installed are purged,
-# since apt-get fails on names a release does not have. Purging a package GCS
-# depends on would also remove GCS, which the dpkg -s check catches.
 RUN apt-get update --error-on=any && \
     apt-get upgrade -y && \
-    apt-get install -y --no-install-recommends jq globus-connect-server54 && \
-    unneeded="python3 python3-minimal python3-venv \
-      python3.11 python3.11-minimal python3.11-venv libpython3.11-minimal \
-      libpython3.11-stdlib python3-distutils python3-lib2to3 \
-      python3.13 python3.13-minimal python3.13-venv libpython3.13-minimal \
-      libpython3.13-stdlib libpython3-stdlib python3-pip-whl \
-      python3.12 python3.12-minimal python3.12-venv libpython3.12-minimal \
-      libpython3.12-stdlib libpython3.12t64 curl \
-      python3-setuptools-whl python3-apt python-apt-common \
-      lsb-release distro-info-data sudo wget libterm-readline-gnu-perl \
-      bind9-host bind9-libs systemd-timesyncd libnss-systemd xdg-user-dirs \
-      libgpm2 libglib2.0-data krb5-locales libldap-common" && \
-    installed=$( { dpkg-query -W -f='${db:Status-Abbrev} ${Package}\n' $unneeded 2>/dev/null || true; } \
-      | awk '$1 == "ii" { print $2 }') && \
-    if [ -n "$installed" ]; then \
-      SUDO_FORCE_REMOVE=yes apt-get purge -y --auto-remove $installed; \
-    fi && \
-    dpkg -s globus-connect-server54 >/dev/null && \
-    apt-get clean && \
-    rm -rf /var/lib/apt/lists/* /venv /ansible /ansible.64 /entrypoint.64
+    apt-get install -y --no-install-recommends wget jq bind9-host globus-connect-server54 && \
+    rm -rf /var/lib/apt/lists/*
 
 COPY --chown=datafed:root ./scripts/repo_paths.sh ${BUILD_DIR}/scripts/repo_paths.sh
 COPY --chown=datafed:root ./scripts/generate_datafed.sh               ${BUILD_DIR}/scripts/
@@ -216,34 +162,18 @@ RUN ${BUILD_DIR}/scripts/generate_gsi-authz_config.sh
 COPY --from=dependencies --chown=datafed:root ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/curl ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/curl
 COPY --from=dependencies --chown=datafed:root ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/ctest ${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/ctest
 COPY --from=dependencies --chown=datafed:root ${DATAFED_INSTALL_PATH}/authz/ ${DATAFED_INSTALL_PATH}/authz/
+COPY --from=dependencies --chown=datafed:root ${DATAFED_DEPENDENCIES_INSTALL_PATH}/python/datafed ${DATAFED_DEPENDENCIES_INSTALL_PATH}/python/datafed
 
 # Get the file that is not a link and give it the right permissions
 RUN chmod 755 ${DATAFED_INSTALL_PATH}/authz/$(ls -l /opt/datafed/authz/ | grep -v "^l" | grep libdatafed-authz | awk '{print  $9}')
 
+COPY --chown=datafed:root ./scripts/globus/setup_globus.sh        ${BUILD_DIR}/scripts/globus/setup_globus.sh
+COPY --chown=datafed:root ./scripts/globus/generate_repo_form.sh  ${BUILD_DIR}/scripts/globus/generate_repo_form.sh
+COPY --chown=datafed:root ./repository/docker/entrypoint_authz.sh ${BUILD_DIR}/repository/docker/entrypoint_authz.sh
+
 USER root
 
 ENV LD_LIBRARY_PATH=/opt/datafed/dependencies/lib/:/opt/datafed/dependencies/lib64/
-
-# The authz plugin, curl and Python are built in the dependencies image, which
-# is on a different distribution (Debian) than the GCS base (Ubuntu). Fail the build if any of
-# them cannot resolve a shared library or symbol version here, and load the
-# Python stack create_guest_collection.py uses. The authz unit tests
-# (run-authz-unit-job) exercise the plugin itself.
-RUN set -e; \
-    deps="${DATAFED_DEPENDENCIES_INSTALL_PATH}"; \
-    files=$(find "${DATAFED_INSTALL_PATH}/authz" "$deps/python" -type f -name '*.so*'; \
-            echo "$deps/bin/curl"; readlink -f "$deps/python/datafed/bin/python"); \
-    missing=""; \
-    for f in $files; do \
-      out=$(ldd "$f" 2>&1 | grep "not found" || true); \
-      if [ -n "$out" ]; then missing="$missing\n$f:\n$out"; fi; \
-    done; \
-    if [ -n "$missing" ]; then \
-      printf 'ERROR - unresolved shared libraries:%b\n' "$missing"; exit 1; \
-    fi; \
-    echo "INFO - $(echo "$files" | wc -w) binaries resolve all libraries"; \
-    "$deps/bin/curl" --version | head -n 1; \
-    "$deps/python/datafed/bin/python" -c "import ssl, globus_sdk; print(ssl.OPENSSL_VERSION, 'globus_sdk', globus_sdk.__version__)"
 
 # Remove --client-id from command because it was deprecated
 RUN sed -i '/--client-id/d' /entrypoint.sh
