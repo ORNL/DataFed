@@ -76,6 +76,9 @@ var g_host,
     g_ver_release_day,
     g_ver_release_hour,
     g_ver_release_minute,
+    g_web_ver_major,
+    g_web_ver_minor,
+    g_web_ver_patch,
     g_ver_api_major,
     g_ver_api_minor,
     g_ver_api_patch,
@@ -156,9 +159,13 @@ g_ver_release_day = version.RELEASE_DAY;
 g_ver_release_hour = version.RELEASE_HOUR;
 g_ver_release_minute = version.RELEASE_MINUTE;
 
-g_ver_api_major = version.MAJOR;
-g_ver_api_minor = version.MINOR;
-g_ver_api_patch = version.PATCH;
+g_web_ver_major = version.MAJOR;
+g_web_ver_minor = version.MINOR;
+g_web_ver_patch = version.PATCH;
+
+g_ver_api_major = version.API_MAJOR;
+g_ver_api_minor = version.API_MINOR;
+g_ver_api_patch = version.API_PATCH;
 
 g_version =
     g_ver_release_year +
@@ -186,6 +193,9 @@ function getCurrentLineNumber() {
 }
 
 function startServer() {
+    logger.info(startServer.name, getCurrentLineNumber(), `Application Version: ${g_version}`);
+    logger.info(startServer.name, getCurrentLineNumber(), `Web Version: ${g_web_ver_major}.${g_web_ver_minor}.${g_web_ver_patch}`);
+    logger.info(startServer.name, getCurrentLineNumber(), `API Version: ${g_ver_api_major}.${g_ver_api_minor}.${g_ver_api_patch}`);
     logger.info(startServer.name, getCurrentLineNumber(), `Host: ${g_host}`);
     logger.info(startServer.name, getCurrentLineNumber(), `Port: ${g_port}`);
     const message = "TLS:" + g_tls ? "Yes" : "No";
