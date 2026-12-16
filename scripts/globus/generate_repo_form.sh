@@ -96,7 +96,9 @@ done
 function validate_domain() {
   local DOMAIN="$1"
 
-  if host "$DOMAIN" | grep -q "has address"; then
+  # Query DNS only (not /etc/hosts) for an IPv4 address, as `host` did, without
+  # requiring the bind9 client tools in the container.
+  if getent -s dns ahostsv4 "$DOMAIN" >/dev/null; then
     echo "DEFINED"
   else
     echo "UNDEFINED"
