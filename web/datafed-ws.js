@@ -194,8 +194,16 @@ function getCurrentLineNumber() {
 
 function startServer() {
     logger.info(startServer.name, getCurrentLineNumber(), `Application Version: ${g_version}`);
-    logger.info(startServer.name, getCurrentLineNumber(), `Web Version: ${g_web_ver_major}.${g_web_ver_minor}.${g_web_ver_patch}`);
-    logger.info(startServer.name, getCurrentLineNumber(), `API Version: ${g_ver_api_major}.${g_ver_api_minor}.${g_ver_api_patch}`);
+    logger.info(
+        startServer.name,
+        getCurrentLineNumber(),
+        `Web Version: ${g_web_ver_major}.${g_web_ver_minor}.${g_web_ver_patch}`,
+    );
+    logger.info(
+        startServer.name,
+        getCurrentLineNumber(),
+        `API Version: ${g_ver_api_major}.${g_ver_api_minor}.${g_ver_api_patch}`,
+    );
     logger.info(startServer.name, getCurrentLineNumber(), `Host: ${g_host}`);
     logger.info(startServer.name, getCurrentLineNumber(), `Port: ${g_port}`);
     const message = "TLS:" + g_tls ? "Yes" : "No";
