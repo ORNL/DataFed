@@ -122,12 +122,23 @@ USER_ID=\$(id -u)
 
 # The repo server needs the core server's public key. Fetch it once if it is
 # not already here; the TLS certificate is verified, so an intercepted
-# connection cannot substitute a different key.
+# connection cannot substitute a different key. Download to a temporary file
+# and rename it into place only after it is complete and well-formed, so an
+# interrupted or wrong download is never left behind as the key.
 CORE_KEY="\$DATAFED_INSTALL_PATH/keys/datafed-core-key.pub"
-if [ ! -f "\$CORE_KEY" ]; then
+if [ ! -s "\$CORE_KEY" ]; then
 	echo "Fetching the core server public key from https://\$DATAFED_DOMAIN"
-	curl --fail --silent --show-error --create-dirs --output "\$CORE_KEY" \\
+	mkdir -p "\$(dirname "\$CORE_KEY")" || exit 1
+	CORE_KEY_TMP=\$(mktemp "\$CORE_KEY.XXXXXX") || exit 1
+	trap 'rm -f "\$CORE_KEY_TMP"' EXIT
+	curl --fail --silent --show-error --output "\$CORE_KEY_TMP" \\
 		"https://\$DATAFED_DOMAIN/datafed-core-key.pub" || exit 1
+	# A ZeroMQ CURVE public key is 40 Z85 characters.
+	if [ "\$(tr -d '[:space:]' < "\$CORE_KEY_TMP" | wc -c)" -ne 40 ]; then
+		echo "ERROR - https://\$DATAFED_DOMAIN/datafed-core-key.pub is not a CURVE public key" >&2
+		exit 1
+	fi
+	chmod 0644 "\$CORE_KEY_TMP" && mv -f "\$CORE_KEY_TMP" "\$CORE_KEY" || exit 1
 fi
 
 docker run -d \\

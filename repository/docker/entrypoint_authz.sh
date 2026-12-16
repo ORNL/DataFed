@@ -75,7 +75,7 @@ fi
 
 if [ ! -f "${DATAFED_INSTALL_PATH}/keys/datafed-core-key.pub" ]; then
   echo "datafed-core-key.pub not found, downloading from the core server"
-  "${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/curl" --fail --silent --show-error --insecure --create-dirs \
+  "${DATAFED_DEPENDENCIES_INSTALL_PATH}/bin/curl" --fail --silent --show-error --create-dirs \
     --output "${DATAFED_INSTALL_PATH}/keys/datafed-core-key.pub" \
     "https://${DATAFED_DOMAIN}/datafed-core-key.pub"
 fi
