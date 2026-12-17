@@ -55,34 +55,88 @@ fi
 
 # NOTE: Many of the functions below are taken from here: https://gitlab.com/alexandrchumakin/wait-pipeline/-/blob/main/wait-pipelines.sh?ref_type=heads
 #
+# Will call the GitLab API and print the response, which must be a JSON array.
+#
+# On an error GitLab returns a JSON object instead, e.g.
+# {"error":"invalid_token","error_description":"..."}. That must not be passed
+# on, because "jq length" would count its keys as if they were pipelines.
+#
+# The functions below run in command substitutions, where bash does not apply
+# "set -e", so failures have to be returned explicitly.
+#
+# Example
+#
+# gitlab_api_get "pipelines?status=running"
+gitlab_api_get() {
+  local url="$CI_API_V4_URL/projects/$CI_PROJECT_ID/$1"
+  local body_file http_status body
+  body_file=$(mktemp) || return 1
+  if ! http_status=$(curl --silent --show-error --retry 5 --noproxy '*' \
+    --header "PRIVATE-TOKEN:$local_GITLAB_DATAFED_REPO_API_TOKEN" \
+    --output "$body_file" --write-out '%{http_code}' "$url"); then
+    rm -f "$body_file"
+    echo "ERROR - Unable to reach the GitLab API at $url" >&2
+    return 1
+  fi
+  body=$(cat "$body_file")
+  rm -f "$body_file"
+
+  if [ "$http_status" != "200" ]; then
+    echo "ERROR - The GitLab API returned HTTP $http_status for $url" >&2
+    case "$http_status" in
+    401)
+      echo "        GITLAB_DATAFED_REPO_API_TOKEN is invalid, expired or revoked." >&2
+      echo "        Create a new token and update the CI/CD variable." >&2
+      ;;
+    403)
+      echo "        GITLAB_DATAFED_REPO_API_TOKEN does not have sufficient permissions," >&2
+      echo "        check its scope and role." >&2
+      ;;
+    404)
+      echo "        The project was not found, or GITLAB_DATAFED_REPO_API_TOKEN does" >&2
+      echo "        not have access to it." >&2
+      ;;
+    esac
+    echo "        Response: $body" >&2
+    return 1
+  fi
+
+  if ! echo "$body" | jq -e 'type == "array"' >/dev/null 2>&1; then
+    echo "ERROR - Expected a JSON array from the GitLab API at $url" >&2
+    echo "        Response: $body" >&2
+    return 1
+  fi
+  echo "$body"
+}
+
 # Will grab all of the pipelines with the provided status
 #
 # Example
 #
 # get_pipelines "status"
 get_pipelines() {
-  status=$1
-  pipelines=$(curl --silent --noproxy '*' --header "PRIVATE-TOKEN:$local_GITLAB_DATAFED_REPO_API_TOKEN" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/pipelines?status=$status")
-  echo $pipelines
+  gitlab_api_get "pipelines?status=$1"
 }
 
 # Will count all of the pipelines with the "running" status and the "pending" status
 get_pipelines_count() {
-  pipelines=$(get_pipelines running)
-  active_count=$(echo $pipelines | jq '. | length')
-  pending_jobs=$(get_pending_jobs_count)
-  result=$(($active_count + $pending_jobs))
-  echo $result
+  local pipelines active_count pending_jobs
+  pipelines=$(get_pipelines running) || return 1
+  active_count=$(echo "$pipelines" | jq '. | length')
+  pending_jobs=$(get_pending_jobs_count) || return 1
+  echo $((active_count + pending_jobs))
 }
 
 get_pending_jobs_count() {
-  pending_pipelines=$(get_pipelines pending)
+  local pending_pipelines finished_jobs finished_jobs_len
+  pending_pipelines=$(get_pipelines pending) || return 1
 
   jobs_count=0
   echo "$pending_pipelines" | jq '.[].id' | while read -r pipeline_id; do
-    finished_jobs_len=$(curl --silent --noproxy '*' --header "PRIVATE-TOKEN:$local_GITLAB_DATAFED_REPO_API_TOKEN" "$CI_API_V4_URL/projects/$CI_PROJECT_ID/pipelines/$pipeline_id/jobs?scope[]=failed&scope[]=success" | jq '. | length')
-    if [ $finished_jobs_len -gt 0 ]; then ((jobs_count = jobs_count + 1)); fi
-  done
+    finished_jobs=$(gitlab_api_get "pipelines/$pipeline_id/jobs?scope[]=failed&scope[]=success") || exit 1
+    finished_jobs_len=$(echo "$finished_jobs" | jq '. | length')
+    if [ "$finished_jobs_len" -gt 0 ]; then ((jobs_count = jobs_count + 1)); fi
+  done || return 1
 
   echo $jobs_count
 }
