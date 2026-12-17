@@ -316,6 +316,19 @@ It is very likely that when we installed globus-connect-server54 with apt it
 started apache2 and started it running. You should disable it on the host
 before launching the compose instance.
 
+The repo server image contains only the `datafed-repo` binary, so it does not
+download the core server's public key itself. Place it in the repo `keys`
+folder before starting (in the `all` environment the core writes it there):
+
+```bash
+curl --fail -o DataFed/compose/repo/keys/datafed-core-key.pub \
+  "https://${DATAFED_DOMAIN}/datafed-core-key.pub"
+```
+
+The repo server generates `datafed-repo-key.pub`/`.priv` in the same folder if
+they are missing, and writes its log to `logs/datafed-repo.log`. It runs as
+`DATAFED_UID`, so the `keys` and `logs` folders must be writable by that user.
+
 Stand up the repo services.
 
 ```bash

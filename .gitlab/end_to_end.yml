@@ -151,7 +151,9 @@ end-to-end-core-setup:
         - echo "-e DATAFED_DATABASE_PASSWORD=\"$CI_DATAFED_DATABASE_PASSWORD\" \\" >> run_core.sh
         - echo "-e DATAFED_DATABASE_IP_ADDRESS_PORT=\"$CI_DATAFED_DATABASE_IP_ADDRESS_PORT\" \\" >> run_core.sh
         - echo "-e DATAFED_DEFAULT_LOG_PATH=\"$CONTAINER_LOG_FILE_PATH\" \\" >> run_core.sh
-        - echo "-e UID=\"$USER_ID\" \\" >> run_core.sh
+        - echo "--user \"${USER_ID}:0\" \\" >> run_core.sh
+        - echo "--security-opt no-new-privileges:true \\" >> run_core.sh
+        - echo "--init \\" >> run_core.sh
         - echo "-e DATAFED_CORE_LOG_LEVEL=\"$DATAFED_CORE_LOG_LEVEL\" \\" >> run_core.sh
         - echo "-p 7513:7513 \\" >> run_core.sh
         - echo "-p 7512:7512 \\" >> run_core.sh
@@ -210,7 +212,9 @@ end-to-end-ws-setup:
         - echo "-e DATAFED_WEB_KEY_PATH=\"/opt/datafed/keys/${DATAFED_WEB_KEY_NAME}\" \\" >> run_web.sh
         - echo "-e DATAFED_DEFAULT_LOG_PATH=\"${CONTAINER_LOG_FILE_PATH}\" \\" >> run_web.sh
         - echo "-e DATAFED_CORE_ADDRESS_PORT_INTERNAL=\"$CORE_ADDRESS:7513\" \\" >> run_web.sh
-        - echo "-e UID=\"$USER_ID\" \\" >> run_web.sh
+        - echo "--user \"${USER_ID}:0\" \\" >> run_web.sh
+        - echo "--security-opt no-new-privileges:true \\" >> run_web.sh
+        - echo "--init \\" >> run_web.sh
         - echo "-p 443:443 \\" >> run_web.sh
         - echo "-v \"${HOST_LOG_FILE_PATH}:${CONTAINER_LOG_FILE_PATH}\" \\" >> run_web.sh
         - echo "-v \"/shared/keys/datafed-core-key.pub:/opt/datafed/keys/datafed-core-key.pub\" \\" >> run_web.sh
@@ -288,15 +292,17 @@ end-to-end-repo-setup:
               exit 1
             fi
             mkdir -p -- "$ci_collection_root"
-            docker run --rm --network none --user 0:0 --entrypoint /bin/bash \
+            # The repo image is distroless (no shell), so use a minimal
+            # Debian image for this root-only cleanup step.
+            docker run --rm --network none --user 0:0 --entrypoint /bin/sh \
               --mount "type=bind,source=${ci_collection_root},target=/ci-repository-data" \
               -e "CI_REPO_UID=${USER_ID}" -e "CI_REPO_GID=${GROUP_ID}" \
-              "${REGISTRY}/${PROJECT}/${COMPONENT}-${BRANCH_LOWER}:${CI_COMMIT_SHA}" \
+              "${CI_CLEANUP_IMAGE:-debian:trixie-slim}" \
               -euc 'find /ci-repository-data -xdev -mindepth 1 -depth -delete
                     chown "$CI_REPO_UID:$CI_REPO_GID" /ci-repository-data'
             # The runner owns intermediate directories before either service starts.
             for repo_path in "${ci_repo_paths[@]}"; do
-              mkdir -p -- "${ci_collection_root}/${repo_path}"
+              mkdir -p -- "${ci_collection_root}/${repo_path}/user" "${ci_collection_root}/${repo_path}/project"
             done
         - chmod o+w "${HOST_LOG_FILE_PATH}"
         - chown gitlab-runner "$HOST_LOG_FILE_PATH"
@@ -304,6 +310,9 @@ end-to-end-repo-setup:
         - random_string=$(bash -c "cat /dev/urandom | tr -dc 'a-zA-Z0-9' | fold -w "10" | head -n 1")
         - cat $CI_DATAFED_REPO_PUB_KEY > /shared/datafed-repo-key.pub
         - cat $CI_DATAFED_REPO_PRIV_KEY > /shared/datafed-repo-key.priv
+        # The repo server needs the core public key mounted. Use the same CI
+        # variable the core job installs, rather than downloading it.
+        - cat $CI_DATAFED_CORE_PUB_KEY > /shared/datafed-core-key.pub
         - echo "#!/bin/bash" > "${RUN_FILE}"
         - echo "docker run -d \\" >> "${RUN_FILE}"
         - echo "--name \"repo-${BRANCH_LOWER}-${CI_COMMIT_SHORT_SHA}-${random_string}\" \\" >> "${RUN_FILE}"
@@ -317,12 +326,15 @@ end-to-end-repo-setup:
         - echo "-e DATAFED_REPO_IDS_AND_DIRS=\"${CI_DATAFED_REPO_IDS_AND_DIRS}\" \\" >> "${RUN_FILE}"
         - echo "-e DATAFED_DEFAULT_LOG_PATH=\"$CONTAINER_LOG_FILE_PATH\" \\" >> "${RUN_FILE}"
         - echo "-e DATAFED_GCS_COLLECTION_BASE_PATH=\"/mnt\" \\" >> "${RUN_FILE}"
-        - echo "-e UID=\"$USER_ID\" \\" >> "${RUN_FILE}"
+        - echo "--user \"${USER_ID}:0\" \\" >> "${RUN_FILE}"
+        - echo "--security-opt no-new-privileges:true \\" >> "${RUN_FILE}"
+        - echo "--init \\" >> "${RUN_FILE}"
         - echo "-p 9000:9000 \\" >> "${RUN_FILE}"
         - echo "-v \"${HOST_LOG_FILE_PATH}:${CONTAINER_LOG_FILE_PATH}\" \\" >> "${RUN_FILE}"
         - echo "-v \"${DATAFED_HOST_COLLECTION_MOUNT}:/mnt/datafed\" \\" >> "${RUN_FILE}"
         - echo "-v \"/shared/datafed-repo-key.pub\":/opt/datafed/keys/datafed-repo-key.pub \\" >> "${RUN_FILE}"
         - echo "-v \"/shared/datafed-repo-key.priv\":/opt/datafed/keys/datafed-repo-key.priv \\" >> "${RUN_FILE}"
+        - echo "-v \"/shared/datafed-core-key.pub\":/opt/datafed/keys/datafed-core-key.pub:ro \\" >> "${RUN_FILE}"
         - echo "-t \"${REGISTRY}/${PROJECT}/${COMPONENT}-${BRANCH_LOWER}:${CI_COMMIT_SHA}\"" >> "${RUN_FILE}"
         - chmod +x "${RUN_FILE}"
         - ./${RUN_FILE}

@@ -28,7 +28,6 @@ import shutil
 import json as jsonlib
 import click
 import click.decorators
-import wget
 from google.protobuf.json_format import MessageToJson
 from prompt_toolkit import PromptSession
 from prompt_toolkit.history import FileHistory
@@ -3400,6 +3399,13 @@ def _printJSON_List(json, cur_indent, indent):
                 print(v, end="")
 
 
+def _bar_thermometer(current, total, width=80):
+    # Same rendering as wget.bar_thermometer, e.g. "[....    ]"
+    avail_dots = width - 2
+    shaded_dots = int(float(current) / total * avail_dots)
+    return "[" + "." * shaded_dots + " " * (avail_dots - shaded_dots) + "]"
+
+
 def _bar_adaptive_human_readable(current, total, width=80):
     # This is a modified version of the wget.bar_adaptive function
 
@@ -3435,7 +3441,7 @@ def _bar_adaptive_human_readable(current, total, width=80):
             output += ("%s%%" % (100 * current // total)).rjust(min_width["percent"])
         elif field == "bar":  # [. ]
             # bar takes its min width + all available space
-            output += wget.bar_thermometer(current, total, min_width["bar"] + avail)
+            output += _bar_thermometer(current, total, min_width["bar"] + avail)
         elif field == "size":
             # size field has a constant width (min == max)
             output += (

@@ -12,8 +12,14 @@ services:
             DATAFED_WEB_USER: "datafed"
             DATAFED_DEFAULT_LOG_PATH: "${DATAFED_CONTAINER_LOG_PATH}"
             DATAFED_CORE_ADDRESS_PORT_INTERNAL: "datafed-core:7513"
-            UID: "${DATAFED_UID}"
         image: datafed-web:latest
+        # The image runs the web server directly; run it as your user so it can
+        # read the TLS key and write logs in the mounted folders.
+        user: "${DATAFED_UID}:0"
+        # An init process forwards SIGTERM to the service so it stops promptly.
+        init: true
+        security_opt:
+            - no-new-privileges:true
         ports:
             - 443:443 # This must be the same port that is mapped to the host for redirects to work
         volumes:
@@ -40,6 +46,8 @@ services:
             DATAFED_DATABASE_IP_ADDRESS_PORT: "${DATAFED_DATABASE_IP_ADDRESS}:${DATAFED_DATABASE_PORT}"
             DATAFED_CORE_LOG_LEVEL: "${DATAFED_CORE_LOG_LEVEL}"
         user: "${DATAFED_UID}:0"
+        # An init process forwards SIGTERM to the service so it stops promptly.
+        init: true
         security_opt:
             - no-new-privileges:true
         ports:
@@ -65,6 +73,8 @@ services:
             ENABLE_FOXX_TESTS: "${DATAFED_ENABLE_FOXX_TESTS}"
             SSL_CERT_FILE: "/usr/local/share/ca-certificates/datafed-arango.crt"
         user: "${DATAFED_UID}:0"
+        # An init process forwards SIGTERM to the service so it stops promptly.
+        init: true
         security_opt:
             - no-new-privileges:true
         healthcheck:
@@ -79,7 +89,7 @@ services:
             - datafed-internal
 
     arango:
-        image: arangodb/arangodb:${DATAFED_ARANGODB_VERSION:?Run generate_env.sh to load dependency versions}
+        image: arangodb:${DATAFED_ARANGODB_VERSION:?Run generate_env.sh to load dependency versions}
         environment:
             ARANGO_ROOT_PASSWORD: "${DATAFED_DATABASE_PASSWORD}"
         volumes:
